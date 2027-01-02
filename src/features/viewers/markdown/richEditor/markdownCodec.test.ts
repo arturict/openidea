@@ -77,6 +77,28 @@ describe("Markdown <-> TipTap JSON codec", () => {
     expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
   });
 
+  it.each([
+    "See https://example.com/a_b?c=1&d=*a*b, then go on.",
+    "Ask team_a@example.com or look at www.example.com.",
+    "**https://example.com/a_b**, *www.example.com* (https://example.com/b)",
+    "## Notes on https://example.com/a_b",
+    "| A |\n| --- |\n| https://example.com/a_b |\n| `a\\|b` https://example.com/a\\|b |",
+    "- https://example.com/a_b\n- [docs](https://example.com)",
+    "https://example.com/a_b<br>next https://example.com/c_d",
+    // These need the link syntax.
+    "[https://example.com](https://example.com)s and [www.example.com](http://www.example.com)/",
+    "flag[https://example.com](https://example.com)",
+    "Me <[me@example.com](mailto:me@example.com)>",
+    "[https://example.com](https://example.org)",
+    '[https://example.com](https://example.com "Title")',
+    "[https://example.com/a.](https://example.com/a.)",
+    "[`https://example.com`](https://example.com)",
+  ])("keeps a URL as it is written: %s", (md) => {
+    const doc = markdownToTipTapDoc(md);
+    expect(tipTapDocToMarkdown(doc, false)).toBe(md);
+    expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
+  });
+
   it("puts spaces at the edge of bold, italic, or struck text outside the delimiters", () => {
     const bold = { type: "bold" };
     const italic = { type: "italic" };
