@@ -409,7 +409,7 @@ describe("Markdown <-> TipTap JSON codec", () => {
     ["The <br>\n<b>\n**tag**", "The ", "  \n\n\\<b>\n**tag**"],
     ["One\ntwo <!-- c --> **d**", "two ", "One\n\\<!-- c --> **d**"],
     ["One\ntwo <b>\n**d**", "two ", "One\n<b>\n**d**"],
-    ["The <!-- *c* a_b --> x", "The ", "\\<!-- \\*c\\* a\\_b --> x"],
+    ["The <!-- *c* a_b --> x", "The ", "\\<!-- \\*c\\* a_b --> x"],
   ])("does not start an HTML block when the text before a tag goes: %j", (md, deleted, expected) => {
     const doc = markdownToTipTapDoc(md);
     const [text] = doc.content![0]!.content!;
@@ -476,8 +476,8 @@ describe("Markdown <-> TipTap JSON codec", () => {
         },
         false,
       );
-    expect(written('<a id="top">my_name</a>')).toBe('<a id="top">my\\_name</a>');
-    expect(written("<b class=>x_y</b>")).toBe("<b class=>x\\_y</b>");
+    expect(written('<a id="top">my_name</a>')).toBe('<a id="top">my_name</a>');
+    expect(written("<b class=>x_y</b>")).toBe("<b class=>x_y</b>");
   });
 
   it("still escapes a tag typed at the start of a line, and breaks a line with spaces", () => {
@@ -508,6 +508,22 @@ describe("Markdown <-> TipTap JSON codec", () => {
     expect(tipTapDocToMarkdown(doc, false)).toBe(expected);
     expect(tipTapDocToMarkdown(markdownToTipTapDoc(expected), false)).toBe(expected);
     expect(markdownToTipTapDoc(expected)).toEqual(doc);
+  });
+
+  it.each([
+    "Set max_retry_count in src/my_file.ts to 2 * 3 * 4",
+    "**snake_case** and [my_page](my_page.md), größe_ä_1, a__b",
+    "- user_id\n- a * b",
+    "| user_id |\n| --- |\n| a * b |",
+    // These would be emphasis, a list, or a link.
+    "\\_a\\_ b\\_ \\_c (d)\\_e\\_",
+    "a\\*b\\* c \\*d\\*",
+    "\\* a * b",
+    "foo\\_bar@example",
+  ])("escapes underscores and asterisks only where they have a meaning: %s", (md) => {
+    const doc = markdownToTipTapDoc(md);
+    expect(tipTapDocToMarkdown(doc, false)).toBe(md);
+    expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
   });
 
   it("still escapes brackets that would make a link or a definition", () => {
