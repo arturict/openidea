@@ -614,17 +614,30 @@ function formatImage(node: JSONContent): string {
 }
 
 /**
- * What may need a backslash in a text. The group has what never starts or ends emphasis: underscores inside
- * a word, as in `snake_case`, and an asterisk between spaces. In a URL or mail address, the backslash stays,
- * as it can be what keeps that from becoming a link.
+ * Whether the `mark` at `offset` never starts or ends emphasis: underscores inside a word, as in `snake_case`,
+ * and an asterisk between spaces. In a URL or mail address, the backslash of an underscore stays, as it can be
+ * what keeps that from becoming a link.
  */
-const SPECIAL_CHARS_RE =
-  /((?<!(?:@|:\/\/|www\.)\S*)(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])(?!\S*(?:@|:\/\/))|(?<=\S[ \t]+)\*(?=[ \t]))|[\\*_~`[\]<]/giu;
+function isPlainMark(text: string, mark: string, offset: number): boolean {
+  const end = offset + mark.length;
+  if (mark === "*") {
+    let before = offset;
+    while (text[before - 1] === " " || text[before - 1] === "\t") before--;
+    return before < offset && /\S/.test(text[before - 1] ?? "") && /[ \t]/.test(text[end] ?? "");
+  }
+  if (!/[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, offset - 2), offset))) return false;
+  if (!/^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) return false;
+  let start = offset;
+  while (start > 0 && /\S/.test(text[start - 1]!)) start--;
+  let stop = end;
+  while (stop < text.length && /\S/.test(text[stop]!)) stop++;
+  return !/@|:\/\/|www\./i.test(text.slice(start, offset)) && !/@|:\/\//.test(text.slice(end, stop));
+}
 
 /** `bracket` is written for `[`: `\[` opens math if a `\]` follows. */
 function escapeMarkdownText(text: string, bracket: string, inLink: boolean): string {
-  return text.replace(SPECIAL_CHARS_RE, (c, plain: string | undefined, offset: number) => {
-    if (plain) return c;
+  return text.replace(/_+|[\\*~`[\]<]/g, (c, offset: number) => {
+    if (c[0] === "_" || c === "*") return isPlainMark(text, c, offset) ? c : c.replace(/./g, "\\$&");
     if (c === "[") return bracket;
     // Only a link needs its text free of `]`.
     if (c === "]") return inLink ? "&#93;" : c;
