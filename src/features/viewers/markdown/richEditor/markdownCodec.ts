@@ -613,9 +613,18 @@ function formatImage(node: JSONContent): string {
   return `![${alt.replace(/([\\[\]])/g, "\\$1")}](${formatDestination(src)}${formatTitle(title)})`;
 }
 
+/**
+ * What may need a backslash in a text. The group has what never starts or ends emphasis: underscores inside
+ * a word, as in `snake_case`, and an asterisk between spaces. In a URL or mail address, the backslash stays,
+ * as it can be what keeps that from becoming a link.
+ */
+const SPECIAL_CHARS_RE =
+  /((?<!(?:@|:\/\/|www\.)\S*)(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])(?!\S*(?:@|:\/\/))|(?<=\S[ \t]+)\*(?=[ \t]))|[\\*_~`[\]<]/giu;
+
 /** `bracket` is written for `[`: `\[` opens math if a `\]` follows. */
 function escapeMarkdownText(text: string, bracket: string, inLink: boolean): string {
-  return text.replace(/[\\*_~`[\]<]/g, (c, offset: number) => {
+  return text.replace(SPECIAL_CHARS_RE, (c, plain: string | undefined, offset: number) => {
+    if (plain) return c;
     if (c === "[") return bracket;
     // Only a link needs its text free of `]`.
     if (c === "]") return inLink ? "&#93;" : c;
