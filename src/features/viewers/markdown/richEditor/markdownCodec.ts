@@ -634,11 +634,20 @@ function isPlainMark(text: string, mark: string, offset: number): boolean {
   return !/@|:\/\/|www\./i.test(text.slice(start, offset)) && !/@|:\/\//.test(text.slice(end, stop));
 }
 
-/** `bracket` is written for `[`: `\[` opens math if a `\]` follows. */
-function escapeMarkdownText(text: string, bracket: string, inLink: boolean): string {
-  return text.replace(/_+|[\\*~`[\]<]/g, (c, offset: number) => {
+/**
+ * What is written for a `[` and a `$`, which depends on the rest of the paragraph: `\[` opens math if
+ * a `\]` follows.
+ */
+interface TextEscapes {
+  bracket: string;
+  dollar: string;
+}
+
+function escapeMarkdownText(text: string, { bracket, dollar }: TextEscapes, inLink: boolean): string {
+  return text.replace(/_+|[\\*~`[\]<$]/g, (c, offset: number) => {
     if (c[0] === "_" || c === "*") return isPlainMark(text, c, offset) ? c : c.replace(/./g, "\\$&");
     if (c === "[") return bracket;
+    if (c === "$") return dollar;
     // Only a link needs its text free of `]`.
     if (c === "]") return inLink ? "&#93;" : c;
     // An example typed as prose must not turn into a real image on reload.
@@ -740,10 +749,10 @@ function keepHtml(source: string, html?: string[]): string {
 }
 
 /** Writes text with the `literal` mark as it was in the source, but escapes what was typed into it. */
-function serializeLiteral(text: string, bracket: string, inLink: boolean, html?: string[]): string {
+function serializeLiteral(text: string, escapes: TextEscapes, inLink: boolean, html?: string[]): string {
   // What is left of a tag stays open for the rest of it to be typed again.
   const typed = (part: string) =>
-    part.replace(/<|[^<]+/g, (c) => (c === "<" ? keepHtml(c, html) : escapeMarkdownText(c, bracket, inLink)));
+    part.replace(/<|[^<]+/g, (c) => (c === "<" ? keepHtml(c, html) : escapeMarkdownText(c, escapes, inLink)));
   let out = "";
   let at = 0;
   for (const { 0: source, index } of text.matchAll(LITERAL_RE)) {
@@ -780,12 +789,17 @@ function restoreHtml(text: string, html: readonly string[], inList: boolean): st
         const after = rest.slice(start + first!.length);
         restored = INLINE_BR_RE.test(first!)
           ? `  \n${after}`
-          : `${escapeParagraphBlockStarts(`\\<${escapeMarkdownText(first!.slice(1), "&#91;", false)}`)}${after}`;
+          : `${escapeParagraphBlockStarts(`\\<${escapeMarkdownText(first!.slice(1), { bracket: "&#91;", dollar: "\\$" }, false)}`)}${after}`;
       }
       above = restored.trim() && !inList ? "x\n" : "";
       return restored;
     })
     .join("\n");
+}
+
+/** Appends a link: directly after a `!` it would be an image. */
+function appendLink(out: string, link: string): string {
+  return out.endsWith("!") ? `${out.slice(0, -1)}\\!${link}` : out + link;
 }
 
 /**
@@ -795,7 +809,7 @@ function restoreHtml(text: string, html: readonly string[], inList: boolean): st
  */
 function serializeTextRun(
   run: readonly JSONContent[],
-  bracket: string,
+  escapes: TextEscapes,
   bareUrls: boolean,
   html?: string[],
   applied: readonly MarkSpec[] = [],
@@ -815,7 +829,11 @@ function serializeTextRun(
       if (!outer || stop > end) [outer, end] = [mark, stop];
     }
     if (outer) {
-      out += wrapInMark(serializeTextRun(run.slice(i, end), bracket, bareUrls, html, [...applied, outer]), outer);
+      const wrapped = wrapInMark(
+        serializeTextRun(run.slice(i, end), escapes, bareUrls, html, [...applied, outer]),
+        outer,
+      );
+      out = outer.type === "link" ? appendLink(out, wrapped) : out + wrapped;
     } else if (isUrl) {
       out += node.text;
     } else {
@@ -824,11 +842,11 @@ function serializeTextRun(
       if (has("code")) out += formatInlineCode(raw);
       else if (marks.some((m) => m.type === "literal" && m.attrs?.escaped)) {
         out += raw.replace(/[<&]|[^<&]+/g, (c) =>
-          /[<&]/.test(c) ? `\\${c}` : escapeMarkdownText(c, bracket, has("link")),
+          /[<&]/.test(c) ? `\\${c}` : escapeMarkdownText(c, escapes, has("link")),
         );
-      } else if (has("literal")) out += serializeLiteral(raw, bracket, has("link"), html);
+      } else if (has("literal")) out += serializeLiteral(raw, escapes, has("link"), html);
       else {
-        const text = escapeMarkdownText(raw, bracket, has("link"));
+        const text = escapeMarkdownText(raw, escapes, has("link"));
         // `[^1](` would start a link.
         const previous = run[i - 1];
         const afterLabel =
@@ -897,21 +915,32 @@ function serializeInline(
 ): string {
   if (!content?.length) return "";
   const nodes = movePunctuationOutside(content);
+  const readBack = (out: string) =>
+    convertInlineTokens(
+      lexer.Lexer.lexInline(place === "tableCell" ? out.replaceAll("\\|", "|") : out, lexer.defaults),
+    );
+  const long = serializeInlineNodes(nodes, place, false, "$");
+  // Most dollar signs are prices, which need no backslash.
+  const dollar = long.includes("$") && mathIn(readBack(long)) !== mathIn(nodes) ? "\\$" : "$";
   // Next to some text, such as a letter, a URL needs the syntax of a link. GitHub links none after a letter.
   const urls = nodes.flatMap((node, i) => (isBareUrl(node) ? [nodes[i - 1]?.text ?? ""] : []));
   if (urls.length && !urls.some((before) => /[a-z]$/i.test(before))) {
-    const out = serializeInlineNodes(nodes, place, true);
-    const source = place === "tableCell" ? out.replaceAll("\\|", "|") : out;
-    const parsed = convertInlineTokens(lexer.Lexer.lexInline(source, lexer.defaults));
-    if (linkedText(parsed) === linkedText(nodes)) return out;
+    const out = serializeInlineNodes(nodes, place, true, dollar);
+    if (linkedText(readBack(out)) === linkedText(nodes)) return out;
   }
-  return serializeInlineNodes(nodes, place, false);
+  return dollar === "$" ? long : serializeInlineNodes(nodes, place, false, dollar);
+}
+
+/** The formulas of a paragraph, to compare. */
+function mathIn(nodes: readonly JSONContent[]): string {
+  return JSON.stringify(nodes.flatMap((n) => (n.type === "inlineMath" ? [String(n.attrs?.tex ?? "").trim()] : [])));
 }
 
 function serializeInlineNodes(
   nodes: readonly JSONContent[],
   place: "paragraph" | "listItem" | "heading" | "tableCell",
   bareUrls: boolean,
+  dollar: string,
 ): string {
   // Code and math are written as they are, and the alt text of an image needs its `]` escaped.
   const closesMath =
@@ -925,7 +954,7 @@ function serializeInlineNodes(
     if (node.type === "text") {
       let end = i + 1;
       while (nodes[end]?.type === "text") end++;
-      out += serializeTextRun(nodes.slice(i, end), bracket, bareUrls, html);
+      out += serializeTextRun(nodes.slice(i, end), { bracket, dollar }, bareUrls, html);
       i = end - 1;
       continue;
     }
@@ -938,7 +967,7 @@ function serializeInlineNodes(
       case "markdownImage": {
         const link = (node.marks as MarkSpec[] | undefined)?.find((m) => m.type === "link");
         const image = formatImage(node);
-        out += link ? wrapInMark(image, link) : image;
+        out = link ? appendLink(out, wrapInMark(image, link)) : out + image;
         break;
       }
       case "inlineMath": {
@@ -1072,7 +1101,8 @@ function serializeBlock(node: JSONContent, startLine = 0, itemLines?: number[]):
       return serializeInline(node.content);
     case "heading": {
       const level = Math.max(1, Math.min(6, Number(node.attrs?.level ?? 1)));
-      const text = serializeInline(node.content, "heading");
+      // Hashes at the end of the line would close the heading and not be part of its text.
+      const text = serializeInline(node.content, "heading").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       return `${"#".repeat(level)} ${text}`.trimEnd();
     }
     case "blockquote": {

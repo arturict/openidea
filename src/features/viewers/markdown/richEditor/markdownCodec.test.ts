@@ -526,6 +526,26 @@ describe("Markdown <-> TipTap JSON codec", () => {
     expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
   });
 
+  it.each([
+    "Set \\$HOME\\$ first",
+    "\\$a is not $b$",
+    "**\\$x** and y\\$",
+    "| A |\n| --- |\n| \\$x\\$ or $a\\|b$ |",
+    "Say \\$\\$x\\$\\$",
+    "Done\\![docs](guide.md)",
+    "Done\\![![logo](logo.png)](guide.md)",
+    "## Tracks in C \\#",
+    "# \\##",
+    "Between $5 and $10, or 3$",
+    "$x$ costs $5",
+    "Done! [docs](guide.md)",
+    "## C#",
+  ])("keeps a dollar sign, exclamation mark or hash that is text: %s", (md) => {
+    const doc = markdownToTipTapDoc(md);
+    expect(tipTapDocToMarkdown(doc, false)).toBe(md);
+    expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
+  });
+
   it("still escapes brackets that would make a link or a definition", () => {
     const text = "[^1](a.md) [b](b.md) [c][d]\n[e]: e.md";
     const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] };
